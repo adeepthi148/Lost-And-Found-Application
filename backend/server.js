@@ -1,4 +1,3 @@
-
 const express = require('express');
 const cors = require('cors');
 require('dotenv').config();
@@ -468,8 +467,8 @@ app.post('/recoveries/link', (req, res) => {
 
 // -------------------- GET MATCHED REPORTS --------------------
 
-// Used by the dashboard to show which reports are linked
-// and whether each student has confirmed.
+// Returns the complete lost report and complete found report.
+// The dashboard can display both reports inside one recovered card.
 
 app.get('/recoveries', (req, res) => {
     const sql = `
@@ -482,13 +481,29 @@ app.get('/recoveries', (req, res) => {
             r.recovery_status,
             r.created_at,
 
+            -- LOST ITEM DETAILS
             lost.title AS lost_title,
+            lost.description AS lost_description,
+            lost.category AS lost_category,
+            lost.location AS lost_location,
+            lost.item_date AS lost_date,
+            lost.contact_email AS lost_contact_email,
+            lost.photo_path AS lost_photo,
             lost.user_id AS owner_id,
             lost.status AS lost_status,
+            owner.name AS lost_reported_by,
 
+            -- FOUND ITEM DETAILS
             found.title AS found_title,
+            found.description AS found_description,
+            found.category AS found_category,
+            found.location AS found_location,
+            found.item_date AS found_date,
+            found.contact_email AS found_contact_email,
+            found.photo_path AS found_photo,
             found.user_id AS finder_id,
-            found.status AS found_status
+            found.status AS found_status,
+            finder.name AS found_reported_by
 
         FROM item_recoveries r
 
@@ -497,6 +512,12 @@ app.get('/recoveries', (req, res) => {
 
         JOIN items found
             ON r.found_item_id = found.id
+
+        LEFT JOIN users owner
+            ON lost.user_id = owner.user_id
+
+        LEFT JOIN users finder
+            ON found.user_id = finder.user_id
 
         ORDER BY r.recovery_id DESC
     `;

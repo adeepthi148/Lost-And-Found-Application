@@ -212,8 +212,6 @@ button.act-btn {
     color: #166534;
 }
 
-/* CLICKABLE IMAGES */
-
 .report-item img,
 .my-report-card img {
     cursor: zoom-in;
@@ -232,8 +230,6 @@ button.act-btn {
     color: #64748b;
     grid-column: 1 / -1;
 }
-
-/* MY REPORTS */
 
 .my-report-card {
     display: flex;
@@ -255,8 +251,6 @@ button.act-btn {
     flex: 1;
     min-width: 0;
 }
-
-/* REPORT ACTIONS */
 
 .report-actions {
     display: flex;
@@ -310,8 +304,6 @@ button.act-btn {
     cursor: not-allowed;
 }
 
-/* MATCHING AND CONFIRMATION */
-
 .match-section {
     background: #f1f5f9;
     padding: 14px;
@@ -353,7 +345,57 @@ button.act-btn {
     color: #334155;
 }
 
-/* POPUP */
+/* RECOVERED REPORT DESIGN */
+
+.recovered-card {
+    background: white;
+    padding: 18px;
+    border-radius: 12px;
+    box-shadow: 0 3px 8px #e2e8f0;
+    text-align: left;
+}
+
+.recovered-card h3 {
+    color: #1e3a8a;
+    font-size: 21px;
+    margin-bottom: 14px;
+    overflow-wrap: anywhere;
+}
+
+.recovered-card img {
+    width: 150px;
+    height: 130px;
+    object-fit: contain;
+    background: #f1f3f7;
+    border-radius: 8px;
+    display: block;
+    margin: 0 auto 15px;
+    cursor: zoom-in;
+}
+
+.recovery-person-section {
+    background: #f8fafc;
+    border-radius: 9px;
+    padding: 13px;
+    margin-top: 12px;
+}
+
+.recovery-person-section h4 {
+    color: #1e3a8a;
+    font-size: 15px;
+    margin-bottom: 9px;
+}
+
+.recovery-person-section p {
+    color: #475569;
+    font-size: 14px;
+    margin: 7px 0;
+    overflow-wrap: anywhere;
+}
+
+.recovered-card .status {
+    margin-top: 13px;
+}
 
 #popup {
     display: none;
@@ -417,8 +459,6 @@ button.act-btn {
     font-weight: bold;
 }
 
-/* FULL-SCREEN IMAGE VIEWER */
-
 #imageViewer {
     display: none;
     position: fixed;
@@ -448,7 +488,7 @@ button.act-btn {
     top: 15px;
     right: 25px;
     border: none;
-    background: #ffffff;
+    background: white;
     color: #111827;
     width: 42px;
     height: 42px;
@@ -821,7 +861,7 @@ function getStatusLabel(item) {
     return item.status.toUpperCase();
 }
 
-// -------------------- CREATE RECENT REPORT CARD --------------------
+// -------------------- CREATE NORMAL REPORT CARD --------------------
 
 function createReportCard(item, category) {
 
@@ -866,6 +906,113 @@ function createReportCard(item, category) {
     return card;
 }
 
+// -------------------- CREATE RECOVERED CARD --------------------
+
+// One card contains both the lost and found report details.
+// Only one image is displayed.
+// Description and category are not displayed here.
+
+function createRecoveredCard(item, recovery) {
+
+    const card = document.createElement("div");
+    card.className = "recovered-card";
+
+    // Item name at the top
+    const title = document.createElement("h3");
+    title.textContent = recovery && recovery.lost_title
+        ? recovery.lost_title
+        : item.title || "Untitled item";
+
+    card.appendChild(title);
+
+    // Display only one image.
+    // Prefer lost report photo, otherwise use found report photo.
+    const photo =
+        (recovery && recovery.lost_photo) ||
+        (recovery && recovery.found_photo) ||
+        item.photo_path;
+
+    if (photo) {
+        card.appendChild(
+            createClickableImage(photo, title.textContent)
+        );
+    }
+
+    // LOST REPORT DETAILS
+    const lostSection = document.createElement("div");
+    lostSection.className = "recovery-person-section";
+
+    const lostHeading = document.createElement("h4");
+    lostHeading.textContent = "Lost Report";
+    lostSection.appendChild(lostHeading);
+
+    const lostFields = [
+        ["Reported by", recovery && recovery.lost_reported_by
+            ? recovery.lost_reported_by
+            : item.reported_by],
+
+        ["Contact", recovery && recovery.lost_contact_email
+            ? recovery.lost_contact_email
+            : item.contact_email],
+
+        ["Date", formatISTDate(
+            recovery && recovery.lost_date
+                ? recovery.lost_date
+                : item.item_date
+        )],
+
+        ["Location", recovery && recovery.lost_location
+            ? recovery.lost_location
+            : item.location]
+    ];
+
+    lostFields.forEach(([label, value]) => {
+
+        const p = document.createElement("p");
+        p.textContent = label + ": " + (value || "Not available");
+        lostSection.appendChild(p);
+
+    });
+
+    card.appendChild(lostSection);
+
+    // FOUND REPORT DETAILS
+    if (recovery) {
+
+        const foundSection = document.createElement("div");
+        foundSection.className = "recovery-person-section";
+
+        const foundHeading = document.createElement("h4");
+        foundHeading.textContent = "Found Report";
+        foundSection.appendChild(foundHeading);
+
+        const foundFields = [
+            ["Reported by", recovery.found_reported_by],
+            ["Contact", recovery.found_contact_email],
+            ["Date", formatISTDate(recovery.found_date)],
+            ["Location", recovery.found_location]
+        ];
+
+        foundFields.forEach(([label, value]) => {
+
+            const p = document.createElement("p");
+            p.textContent = label + ": " + (value || "Not available");
+            foundSection.appendChild(p);
+
+        });
+
+        card.appendChild(foundSection);
+    }
+
+    const status = document.createElement("span");
+    status.className = "status recovered";
+    status.textContent = "RECOVERED";
+
+    card.appendChild(status);
+
+    return card;
+}
+
 // -------------------- RECENT REPORTS --------------------
 
 function showReports(category) {
@@ -880,25 +1027,105 @@ function showReports(category) {
     const list = document.getElementById("reportList");
     list.innerHTML = "";
 
-    const filtered = allReports
-        .filter(item => item.status === category)
-        .sort((a, b) => b.id - a.id);
+    // LOST AND FOUND TABS
+    if (category === "lost" || category === "found") {
 
-    if (filtered.length === 0) {
+        const filtered = allReports
+            .filter(item => item.status === category)
+            .sort((a, b) => b.id - a.id);
+
+        if (filtered.length === 0) {
+
+            const message = document.createElement("div");
+            message.className = "empty";
+            message.textContent = "No " + category + " items reported yet.";
+
+            list.appendChild(message);
+            return;
+        }
+
+        filtered.forEach(item => {
+            list.appendChild(createReportCard(item, category));
+        });
+
+        return;
+    }
+
+    // RECOVERED TAB
+    // For each linked pair, display only the LOST report.
+    // This prevents the same recovered item appearing twice.
+
+    const recoveredItems = allReports.filter(item =>
+        item.status === "recovered"
+    );
+
+    const displayedLostIds = new Set();
+
+    const recoveredCards = [];
+
+    allRecoveries.forEach(recovery => {
+
+        if (recovery.recovery_status !== "recovered") {
+            return;
+        }
+
+        const lostItem = recoveredItems.find(item =>
+            Number(item.id) === Number(recovery.lost_item_id)
+        );
+
+        if (lostItem) {
+
+            displayedLostIds.add(Number(recovery.lost_item_id));
+
+            recoveredCards.push({
+                item: lostItem,
+                recovery: recovery
+            });
+        }
+    });
+
+    // Include any recovered reports that do not have a matching recovery record.
+    recoveredItems.forEach(item => {
+
+        if (!displayedLostIds.has(Number(item.id))) {
+
+            const recovery = getRecoveryForItem(item.id);
+
+            // Do not display the found-side report separately
+            // when it belongs to an already displayed recovery pair.
+            if (
+                recovery &&
+                recovery.recovery_status === "recovered" &&
+                Number(recovery.found_item_id) === Number(item.id)
+            ) {
+                return;
+            }
+
+            recoveredCards.push({
+                item: item,
+                recovery: null
+            });
+        }
+    });
+
+    recoveredCards.sort((a, b) => b.item.id - a.item.id);
+
+    if (recoveredCards.length === 0) {
 
         const message = document.createElement("div");
         message.className = "empty";
-
-        message.textContent = category === "recovered"
-            ? "No recovered or returned items yet."
-            : "No " + category + " items reported yet.";
+        message.textContent = "No recovered items yet.";
 
         list.appendChild(message);
         return;
     }
 
-    filtered.forEach(item => {
-        list.appendChild(createReportCard(item, category));
+    recoveredCards.forEach(entry => {
+
+        list.appendChild(
+            createRecoveredCard(entry.item, entry.recovery)
+        );
+
     });
 }
 
