@@ -13,20 +13,54 @@ const multer = require('multer');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+const adminSessions = new Map();
 
-// -------------------- MIDDLEWARE --------------------
+// ======================================================
+// ADMIN AUTHENTICATION MIDDLEWARE
+// ======================================================
+
+function verifyAdmin(req, res, next) {
+    const authHeader = req.headers.authorization;
+
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+        return res.status(401).json({
+            message: 'Admin authentication required.'
+        });
+    }
+
+    const token = authHeader.split(' ')[1];
+    const adminId = adminSessions.get(token);
+
+    if (!adminId) {
+        return res.status(403).json({
+            message: 'Invalid or expired admin session. Please log in again.'
+        });
+    }
+
+    req.adminId = adminId;
+    next();
+}
+
+// ======================================================
+// MIDDLEWARE
+// ======================================================
 
 app.use(cors());
 app.use(express.json());
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+app.use(express.urlencoded({ extended: true }));
 
+app.use(express.static(path.join(__dirname, '..')));
 const uploadFolder = path.join(__dirname, 'uploads');
 
 if (!fs.existsSync(uploadFolder)) {
     fs.mkdirSync(uploadFolder, { recursive: true });
 }
 
-// -------------------- EMAIL SETUP --------------------
+app.use('/uploads', express.static(uploadFolder));
+
+// ======================================================
+// EMAIL CONFIGURATION
+// ======================================================
 
 const transporter = nodemailer.createTransport({
     service: 'gmail',
@@ -36,7 +70,9 @@ const transporter = nodemailer.createTransport({
     }
 });
 
-// -------------------- PHOTO UPLOAD --------------------
+// ======================================================
+// PHOTO UPLOAD
+// ======================================================
 
 const storage = multer.diskStorage({
     destination: (req, file, cb) => {
@@ -45,96 +81,154 @@ const storage = multer.diskStorage({
 
     filename: (req, file, cb) => {
         const extension = path.extname(file.originalname);
-        cb(null, Date.now() + extension);
+        cb(null, `${Date.now()}-${crypto.randomBytes(6).toString('hex')}${extension}`);
     }
 });
 
-const upload = multer({ storage });
+const upload = multer({
+    storage,
+    limits: {
+        fileSize: 5 * 1024 * 1024
+    },
+    fileFilter: (req, file, cb) => {
+        if (!file.mimetype.startsWith('image/')) {
+            return cb(new Error('Only image files are allowed.'));
+        }
 
-// -------------------- HOME --------------------
+        cb(null, true);
+    }
+});
+
+function deleteUploadedFile(file) {
+    if (file && file.path) {
+        fs.unlink(file.path, () => {});
+    }
+}
+
+// ======================================================
+// HELPER FUNCTIONS
+// ======================================================
+
+function databaseError(res, err) {
+    console.error('Database error:', err.message);
+
+    return res.status(500).json({
+        message: 'Database operation failed.'
+    });
+}
+
+function isValidEmail(email) {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
+// ======================================================
+// HOME
+// ======================================================
 
 app.get('/', (req, res) => {
     res.send('Lost and Found Backend is Running!');
 });
 
-// -------------------- TEST --------------------
+// ======================================================
+// TEST
+// ======================================================
 
 app.get('/test', (req, res) => {
     res.send('Backend is working successfully!');
 });
 
-// -------------------- TEST DATABASE --------------------
+// ======================================================
+// TEST DATABASE
+// ======================================================
 
 app.get('/test-db', (req, res) => {
     db.query('SHOW TABLES', (err, result) => {
-        if (err) {
-            return res.status(500).json({
-                message: err.message
-            });
-        }
+        if (err) return databaseError(res, err);
 
         res.json(result);
     });
 });
 
-// -------------------- REGISTER --------------------
+// ======================================================
+// STUDENT REGISTRATION
+// ======================================================
 
 app.post('/register', (req, res) => {
-    const { name, email, password } = req.body;
+    const name = (req.body.name || '').trim();
+    const email = (req.body.email || '').trim().toLowerCase();
+    const password = req.body.password;
 
     if (!name || !email || !password) {
         return res.status(400).json({
-            message: 'Fill all fields'
+            message: 'Please fill all fields.'
         });
     }
 
-    bcrypt.hash(password, 10, (err, hash) => {
-        if (err) {
+    if (!isValidEmail(email)) {
+        return res.status(400).json({
+            message: 'Enter a valid email address.'
+        });
+    }
+
+    if (password.length < 6) {
+        return res.status(400).json({
+            message: 'Password must contain at least 6 characters.'
+        });
+    }
+
+    bcrypt.hash(password, 10, (hashErr, passwordHash) => {
+        if (hashErr) {
             return res.status(500).json({
-                message: 'Password error'
+                message: 'Password encryption failed.'
             });
         }
 
-        db.query(
-            'INSERT INTO users (name, email, password) VALUES (?, ?, ?)',
-            [name, email, hash],
-            (err) => {
-                if (err) {
-                    return res.status(500).json({
-                        message: err.code === 'ER_DUP_ENTRY'
-                            ? 'Email already registered!'
-                            : 'Registration failed.'
+        const sql = `
+            INSERT INTO users
+            (name, email, password, role)
+            VALUES (?, ?, ?, 'USER')
+        `;
+
+        db.query(sql, [name, email, passwordHash], (err, result) => {
+            if (err) {
+                if (err.code === 'ER_DUP_ENTRY') {
+                    return res.status(409).json({
+                        message: 'Email already registered!'
                     });
                 }
 
-                res.json({
-                    message: 'Registration successful!'
-                });
+                return databaseError(res, err);
             }
-        );
+
+            res.status(201).json({
+                message: 'Registration successful!',
+                user_id: result.insertId
+            });
+        });
     });
 });
 
-// -------------------- LOGIN --------------------
+// ======================================================
+// STUDENT LOGIN
+// ======================================================
 
 app.post('/login', (req, res) => {
-    const { email, password } = req.body;
+    const email = (req.body.email || '').trim().toLowerCase();
+    const password = req.body.password;
 
     if (!email || !password) {
         return res.status(400).json({
-            message: 'Enter email and password'
+            message: 'Enter email and password.'
         });
     }
 
     db.query(
-        'SELECT * FROM users WHERE email = ?',
+        `SELECT user_id, name, email, password, role
+         FROM users
+         WHERE email = ?`,
         [email],
         (err, result) => {
-            if (err) {
-                return res.status(500).json({
-                    message: 'Database error'
-                });
-            }
+            if (err) return databaseError(res, err);
 
             if (result.length === 0) {
                 return res.status(401).json({
@@ -142,19 +236,27 @@ app.post('/login', (req, res) => {
                 });
             }
 
-            bcrypt.compare(password, result[0].password, (err, match) => {
-                if (err || !match) {
+            const user = result[0];
+
+            bcrypt.compare(password, user.password, (compareErr, match) => {
+                if (compareErr || !match) {
                     return res.status(401).json({
                         message: 'Invalid email or password!'
+                    });
+                }
+
+                if (String(user.role).toUpperCase() === 'ADMIN') {
+                    return res.status(403).json({
+                        message: 'Please use the admin login.'
                     });
                 }
 
                 res.json({
                     message: 'Login successful!',
                     user: {
-                        user_id: result[0].user_id,
-                        name: result[0].name,
-                        email: result[0].email
+                        user_id: user.user_id,
+                        name: user.name,
+                        email: user.email
                     }
                 });
             });
@@ -162,140 +264,98 @@ app.post('/login', (req, res) => {
     );
 });
 
-// -------------------- REPORT LOST ITEM --------------------
+// ======================================================
+// REPORT LOST ITEM
+// ======================================================
 
-app.post('/report-lost', upload.single('photo'), (req, res) => {
-    const {
-        title,
-        category,
-        description,
-        location,
-        item_date,
-        contact_email,
-        user_id
-    } = req.body;
-
-    if (
-        !title || !category || !description || !location ||
-        !item_date || !contact_email || !user_id
-    ) {
-        if (req.file) fs.unlink(req.file.path, () => {});
-
-        return res.status(400).json({
-            message: 'Fill all fields'
-        });
-    }
-
-    const photo = req.file
-        ? 'uploads/' + req.file.filename
-        : null;
-
-    const sql = `
-        INSERT INTO items
-        (title, category, description, location, status,
-        contact_email, user_id, item_date, photo_path)
-        VALUES (?, ?, ?, ?, 'lost', ?, ?, ?, ?)
-    `;
-
-    db.query(
-        sql,
-        [
+function reportItem(status) {
+    return (req, res) => {
+        const {
             title,
             category,
             description,
             location,
-            contact_email,
-            user_id,
             item_date,
-            photo
-        ],
-        (err, result) => {
-            if (err) {
-                if (req.file) fs.unlink(req.file.path, () => {});
+            contact_email,
+            user_id
+        } = req.body;
 
-                return res.status(500).json({
-                    message: err.message
-                });
-            }
+        if (
+            !title || !category || !description ||
+            !location || !item_date || !contact_email || !user_id
+        ) {
+            deleteUploadedFile(req.file);
 
-            res.json({
-                message: 'Lost item reported successfully!',
-                item_id: result.insertId,
-                photo_path: photo
+            return res.status(400).json({
+                message: 'Please fill all fields.'
             });
         }
-    );
-});
 
-// -------------------- REPORT FOUND ITEM --------------------
+        if (!isValidEmail(contact_email)) {
+            deleteUploadedFile(req.file);
 
-app.post('/report-found', upload.single('photo'), (req, res) => {
-    const {
-        title,
-        category,
-        description,
-        location,
-        item_date,
-        contact_email,
-        user_id
-    } = req.body;
-
-    if (
-        !title || !category || !description || !location ||
-        !item_date || !contact_email || !user_id
-    ) {
-        if (req.file) fs.unlink(req.file.path, () => {});
-
-        return res.status(400).json({
-            message: 'Fill all fields'
-        });
-    }
-
-    const photo = req.file
-        ? 'uploads/' + req.file.filename
-        : null;
-
-    const sql = `
-        INSERT INTO items
-        (title, category, description, location, status,
-        contact_email, user_id, item_date, photo_path)
-        VALUES (?, ?, ?, ?, 'found', ?, ?, ?, ?)
-    `;
-
-    db.query(
-        sql,
-        [
-            title,
-            category,
-            description,
-            location,
-            contact_email,
-            user_id,
-            item_date,
-            photo
-        ],
-        (err, result) => {
-            if (err) {
-                if (req.file) fs.unlink(req.file.path, () => {});
-
-                return res.status(500).json({
-                    message: err.message
-                });
-            }
-
-            res.json({
-                message: 'Found item reported successfully!',
-                item_id: result.insertId,
-                photo_path: photo
+            return res.status(400).json({
+                message: 'Enter a valid contact email.'
             });
         }
-    );
-});
 
-// -------------------- GET ALL ITEMS --------------------
+        const photo = req.file
+            ? 'uploads/' + req.file.filename
+            : null;
 
-// Returns lost, found and recovered reports.
-// recovery_label tells the frontend how to display completed reports.
+        const sql = `
+            INSERT INTO items
+            (
+                title,
+                category,
+                description,
+                location,
+                status,
+                contact_email,
+                user_id,
+                item_date,
+                photo_path
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `;
+
+        db.query(
+            sql,
+            [
+                title.trim(),
+                category,
+                description.trim(),
+                location.trim(),
+                status,
+                contact_email.trim(),
+                user_id,
+                item_date,
+                photo
+            ],
+            (err, result) => {
+                if (err) {
+                    deleteUploadedFile(req.file);
+                    return databaseError(res, err);
+                }
+
+                res.status(201).json({
+                    message: status === 'lost'
+                        ? 'Lost item reported successfully!'
+                        : 'Found item reported successfully!',
+                    item_id: result.insertId,
+                    photo_path: photo
+                });
+            }
+        );
+    };
+}
+
+app.post('/report-lost', upload.single('photo'), reportItem('lost'));
+app.post('/report-found', upload.single('photo'), reportItem('found'));
+
+// ======================================================
+// GET ALL ITEMS
+// ======================================================
 
 app.get('/items', (req, res) => {
     const sql = `
@@ -330,24 +390,15 @@ app.get('/items', (req, res) => {
     `;
 
     db.query(sql, (err, result) => {
-        if (err) {
-            return res.status(500).json({
-                message: err.message
-            });
-        }
+        if (err) return databaseError(res, err);
 
         res.json(result);
     });
 });
 
 // ======================================================
-//       INTERNAL MATCHING AND TWO-STUDENT CONFIRMATION
+// LINK LOST AND FOUND REPORTS
 // ======================================================
-
-// -------------------- LINK MATCHING REPORTS --------------------
-
-// This does not create a visible recovery request.
-// It simply links the matching lost and found reports.
 
 app.post('/recoveries/link', (req, res) => {
     const {
@@ -364,111 +415,121 @@ app.post('/recoveries/link', (req, res) => {
 
     if (Number(lost_item_id) === Number(found_item_id)) {
         return res.status(400).json({
-            message: 'Please select two different reports.'
+            message: 'Select two different reports.'
         });
     }
 
-    const sql = `
-        SELECT id, user_id, status
-        FROM items
-        WHERE id IN (?, ?)
-    `;
+    db.beginTransaction((transactionErr) => {
+        if (transactionErr) return databaseError(res, transactionErr);
 
-    db.query(sql, [lost_item_id, found_item_id], (err, items) => {
-        if (err) {
-            return res.status(500).json({
-                message: err.message
-            });
-        }
+        const sql = `
+            SELECT id, user_id, status
+            FROM items
+            WHERE id IN (?, ?)
+            FOR UPDATE
+        `;
 
-        const lostItem = items.find(item =>
-            Number(item.id) === Number(lost_item_id)
-        );
+        db.query(sql, [lost_item_id, found_item_id], (err, items) => {
+            if (err) {
+                return db.rollback(() => databaseError(res, err));
+            }
 
-        const foundItem = items.find(item =>
-            Number(item.id) === Number(found_item_id)
-        );
+            const lost = items.find(
+                item => Number(item.id) === Number(lost_item_id)
+            );
 
-        if (!lostItem || !foundItem) {
-            return res.status(404).json({
-                message: 'One or both reports were not found.'
-            });
-        }
+            const found = items.find(
+                item => Number(item.id) === Number(found_item_id)
+            );
 
-        if (
-            lostItem.status !== 'lost' ||
-            foundItem.status !== 'found'
-        ) {
-            return res.status(400).json({
-                message: 'Please select an active lost report and an active found report.'
-            });
-        }
-
-        if (
-            String(lostItem.user_id) === String(foundItem.user_id)
-        ) {
-            return res.status(400).json({
-                message: 'The two reports must belong to different students.'
-            });
-        }
-
-        // Only a student who owns one of these reports can link them.
-        if (
-            String(user_id) !== String(lostItem.user_id) &&
-            String(user_id) !== String(foundItem.user_id)
-        ) {
-            return res.status(403).json({
-                message: 'You do not own either of these reports.'
-            });
-        }
-
-        db.query(
-            `SELECT recovery_id, recovery_status
-             FROM item_recoveries
-             WHERE lost_item_id = ? AND found_item_id = ?`,
-            [lost_item_id, found_item_id],
-            (checkErr, existing) => {
-                if (checkErr) {
-                    return res.status(500).json({
-                        message: checkErr.message
+            if (!lost || !found) {
+                return db.rollback(() => {
+                    res.status(404).json({
+                        message: 'One or both reports were not found.'
                     });
-                }
+                });
+            }
 
-                if (existing.length > 0) {
-                    return res.status(409).json({
-                        message: 'These reports are already linked.',
-                        recovery_id: existing[0].recovery_id
+            if (lost.status !== 'lost' || found.status !== 'found') {
+                return db.rollback(() => {
+                    res.status(400).json({
+                        message: 'Select an active lost report and an active found report.'
                     });
-                }
+                });
+            }
 
-                db.query(
-                    `INSERT INTO item_recoveries
-                     (lost_item_id, found_item_id)
-                     VALUES (?, ?)`,
-                    [lost_item_id, found_item_id],
-                    (insertErr, result) => {
-                        if (insertErr) {
-                            return res.status(500).json({
-                                message: insertErr.message
+            if (String(lost.user_id) === String(found.user_id)) {
+                return db.rollback(() => {
+                    res.status(400).json({
+                        message: 'The reports must belong to different students.'
+                    });
+                });
+            }
+
+            if (
+                String(user_id) !== String(lost.user_id) &&
+                String(user_id) !== String(found.user_id)
+            ) {
+                return db.rollback(() => {
+                    res.status(403).json({
+                        message: 'You do not own either of these reports.'
+                    });
+                });
+            }
+
+            db.query(
+                `SELECT recovery_id
+                 FROM item_recoveries
+                 WHERE lost_item_id = ?
+                 AND found_item_id = ?`,
+                [lost_item_id, found_item_id],
+                (checkErr, existing) => {
+                    if (checkErr) {
+                        return db.rollback(() => databaseError(res, checkErr));
+                    }
+
+                    if (existing.length > 0) {
+                        return db.rollback(() => {
+                            res.status(409).json({
+                                message: 'These reports are already linked.',
+                                recovery_id: existing[0].recovery_id
                             });
-                        }
-
-                        res.json({
-                            message: 'Matching reports linked successfully. Both students can now confirm.',
-                            recovery_id: result.insertId,
-                            status: 'pending'
                         });
                     }
-                );
-            }
-        );
+
+                    db.query(
+                        `INSERT INTO item_recoveries
+                         (lost_item_id, found_item_id)
+                         VALUES (?, ?)`,
+                        [lost_item_id, found_item_id],
+                        (insertErr, result) => {
+                            if (insertErr) {
+                                return db.rollback(() => databaseError(res, insertErr));
+                            }
+
+                            db.commit((commitErr) => {
+                                if (commitErr) {
+                                    return db.rollback(() => databaseError(res, commitErr));
+                                }
+
+                                res.status(201).json({
+                                    message: 'Matching reports linked successfully. Both students can now confirm.',
+                                    recovery_id: result.insertId,
+                                    status: 'pending'
+                                });
+                            });
+                        }
+                    );
+                }
+            );
+        });
     });
 });
 
-// -------------------- GET MATCHED REPORTS --------------------
 
-// Returns the complete lost report and complete found report.
-// The dashboard can display both reports inside one recovered card.
+// ======================================================
+// GET RECOVERY REQUESTS
+// ======================================================
 
 app.get('/recoveries', (req, res) => {
     const sql = `
@@ -523,17 +584,13 @@ app.get('/recoveries', (req, res) => {
     `;
 
     db.query(sql, (err, result) => {
-        if (err) {
-            return res.status(500).json({
-                message: err.message
-            });
-        }
+        if (err) return databaseError(res, err);
 
         res.json(result);
     });
-});
-
-// -------------------- STUDENT CONFIRMATION --------------------
+});// ======================================================
+// TWO-STUDENT RECOVERY CONFIRMATION
+// ======================================================
 
 app.put('/recoveries/:id/confirm', (req, res) => {
     const recoveryId = req.params.id;
@@ -546,13 +603,9 @@ app.put('/recoveries/:id/confirm', (req, res) => {
     }
 
     db.beginTransaction((transactionErr) => {
-        if (transactionErr) {
-            return res.status(500).json({
-                message: transactionErr.message
-            });
-        }
+        if (transactionErr) return databaseError(res, transactionErr);
 
-        const checkSql = `
+        const sql = `
             SELECT
                 r.recovery_id,
                 r.owner_confirmed,
@@ -569,23 +622,16 @@ app.put('/recoveries/:id/confirm', (req, res) => {
 
             FROM item_recoveries r
 
-            JOIN items lost
-                ON r.lost_item_id = lost.id
-
-            JOIN items found
-                ON r.found_item_id = found.id
+            JOIN items lost ON r.lost_item_id = lost.id
+            JOIN items found ON r.found_item_id = found.id
 
             WHERE r.recovery_id = ?
             FOR UPDATE
         `;
 
-        db.query(checkSql, [recoveryId], (err, rows) => {
+        db.query(sql, [recoveryId], (err, rows) => {
             if (err) {
-                return db.rollback(() => {
-                    res.status(500).json({
-                        message: err.message
-                    });
-                });
+                return db.rollback(() => databaseError(res, err));
             }
 
             if (rows.length === 0) {
@@ -601,27 +647,21 @@ app.put('/recoveries/:id/confirm', (req, res) => {
             if (recovery.recovery_status !== 'pending') {
                 return db.rollback(() => {
                     res.status(400).json({
-                        message: 'Both students have already confirmed this item.'
+                        message: 'This recovery has already been completed.'
                     });
                 });
             }
 
-            let confirmationColumn;
+            let column;
             let confirmationMessage;
 
-            // Lost-item owner confirms receiving the item.
             if (String(recovery.owner_id) === String(userId)) {
-                confirmationColumn = 'owner_confirmed';
-                confirmationMessage = 'You confirmed that you received the item.';
-            }
-
-            // Found-item reporter confirms returning the item.
-            else if (String(recovery.finder_id) === String(userId)) {
-                confirmationColumn = 'finder_confirmed';
-                confirmationMessage = 'You confirmed that you returned the item.';
-            }
-
-            else {
+                column = 'owner_confirmed';
+                confirmationMessage = 'You confirmed receiving the item.';
+            } else if (String(recovery.finder_id) === String(userId)) {
+                column = 'finder_confirmed';
+                confirmationMessage = 'You confirmed returning the item.';
+            } else {
                 return db.rollback(() => {
                     res.status(403).json({
                         message: 'You are not part of this matching pair.'
@@ -629,155 +669,129 @@ app.put('/recoveries/:id/confirm', (req, res) => {
                 });
             }
 
-            const updateConfirmationSql = `
+            const updateSql = `
                 UPDATE item_recoveries
-                SET ${confirmationColumn} = 1
+                SET ${column} = 1
                 WHERE recovery_id = ?
+                AND recovery_status = 'pending'
             `;
 
-            db.query(
-                updateConfirmationSql,
-                [recoveryId],
-                (updateErr) => {
-                    if (updateErr) {
-                        return db.rollback(() => {
-                            res.status(500).json({
-                                message: updateErr.message
+            db.query(updateSql, [recoveryId], (updateErr) => {
+                if (updateErr) {
+                    return db.rollback(() => databaseError(res, updateErr));
+                }
+
+                db.query(
+                    `SELECT owner_confirmed, finder_confirmed
+                     FROM item_recoveries
+                     WHERE recovery_id = ?`,
+                    [recoveryId],
+                    (statusErr, result) => {
+                        if (statusErr) {
+                            return db.rollback(() => databaseError(res, statusErr));
+                        }
+
+                        const bothConfirmed =
+                            Number(result[0].owner_confirmed) === 1 &&
+                            Number(result[0].finder_confirmed) === 1;
+
+                        if (!bothConfirmed) {
+                            return db.commit((commitErr) => {
+                                if (commitErr) {
+                                    return db.rollback(() => databaseError(res, commitErr));
+                                }
+
+                                res.json({
+                                    message: confirmationMessage +
+                                        ' Waiting for the other student.',
+                                    status: 'pending'
+                                });
                             });
-                        });
-                    }
+                        }
 
-                    db.query(
-                        `SELECT owner_confirmed, finder_confirmed
-                         FROM item_recoveries
-                         WHERE recovery_id = ?`,
-                        [recoveryId],
-                        (statusErr, result) => {
-                            if (statusErr) {
-                                return db.rollback(() => {
-                                    res.status(500).json({
-                                        message: statusErr.message
-                                    });
+                        if (
+                            recovery.lost_status !== 'lost' ||
+                            recovery.found_status !== 'found'
+                        ) {
+                            return db.rollback(() => {
+                                res.status(400).json({
+                                    message: 'One of the reports is no longer active.'
                                 });
-                            }
+                            });
+                        }
 
-                            const bothConfirmed =
-                                Number(result[0].owner_confirmed) === 1 &&
-                                Number(result[0].finder_confirmed) === 1;
+                        db.query(
+                            `UPDATE items
+                             SET status = 'recovered'
+                             WHERE id = ? AND status = 'lost'`,
+                            [recovery.lost_item_id],
+                            (lostErr, lostResult) => {
+                                if (lostErr) {
+                                    return db.rollback(() => databaseError(res, lostErr));
+                                }
 
-                            // Only one student has confirmed.
-                            // Keep both item statuses unchanged.
-
-                            if (!bothConfirmed) {
-                                return db.commit((commitErr) => {
-                                    if (commitErr) {
-                                        return db.rollback(() => {
-                                            res.status(500).json({
-                                                message: commitErr.message
-                                            });
+                                if (lostResult.affectedRows !== 1) {
+                                    return db.rollback(() => {
+                                        res.status(400).json({
+                                            message: 'Lost report is no longer active.'
                                         });
-                                    }
-
-                                    res.json({
-                                        message: confirmationMessage +
-                                            ' Waiting for the other student.',
-                                        status: 'pending'
                                     });
-                                });
-                            }
+                                }
 
-                            // Both students have confirmed.
-                            // Only now update both item reports.
+                                db.query(
+                                    `UPDATE items
+                                     SET status = 'recovered'
+                                     WHERE id = ? AND status = 'found'`,
+                                    [recovery.found_item_id],
+                                    (foundErr, foundResult) => {
+                                        if (foundErr) {
+                                            return db.rollback(() => databaseError(res, foundErr));
+                                        }
 
-                            db.query(
-                                `UPDATE items
-                                 SET status = 'recovered'
-                                 WHERE id = ?
-                                 AND status = 'lost'`,
-                                [recovery.lost_item_id],
-                                (lostErr, lostResult) => {
-                                    if (lostErr) {
-                                        return db.rollback(() => {
-                                            res.status(500).json({
-                                                message: lostErr.message
-                                            });
-                                        });
-                                    }
-
-                                    if (lostResult.affectedRows !== 1) {
-                                        return db.rollback(() => {
-                                            res.status(400).json({
-                                                message: 'Lost report is no longer active.'
-                                            });
-                                        });
-                                    }
-
-                                    db.query(
-                                        `UPDATE items
-                                         SET status = 'recovered'
-                                         WHERE id = ?
-                                         AND status = 'found'`,
-                                        [recovery.found_item_id],
-                                        (foundErr, foundResult) => {
-                                            if (foundErr) {
-                                                return db.rollback(() => {
-                                                    res.status(500).json({
-                                                        message: foundErr.message
-                                                    });
+                                        if (foundResult.affectedRows !== 1) {
+                                            return db.rollback(() => {
+                                                res.status(400).json({
+                                                    message: 'Found report is no longer active.'
                                                 });
-                                            }
+                                            });
+                                        }
 
-                                            if (foundResult.affectedRows !== 1) {
-                                                return db.rollback(() => {
-                                                    res.status(400).json({
-                                                        message: 'Found report is no longer active.'
-                                                    });
-                                                });
-                                            }
+                                        db.query(
+                                            `UPDATE item_recoveries
+                                             SET recovery_status = 'recovered'
+                                             WHERE recovery_id = ?`,
+                                            [recoveryId],
+                                            (recoveryErr) => {
+                                                if (recoveryErr) {
+                                                    return db.rollback(() => databaseError(res, recoveryErr));
+                                                }
 
-                                            db.query(
-                                                `UPDATE item_recoveries
-                                                 SET recovery_status = 'recovered'
-                                                 WHERE recovery_id = ?`,
-                                                [recoveryId],
-                                                (recoveryErr) => {
-                                                    if (recoveryErr) {
-                                                        return db.rollback(() => {
-                                                            res.status(500).json({
-                                                                message: recoveryErr.message
-                                                            });
-                                                        });
+                                                db.commit((commitErr) => {
+                                                    if (commitErr) {
+                                                        return db.rollback(() => databaseError(res, commitErr));
                                                     }
 
-                                                    db.commit((commitErr) => {
-                                                        if (commitErr) {
-                                                            return db.rollback(() => {
-                                                                res.status(500).json({
-                                                                    message: commitErr.message
-                                                                });
-                                                            });
-                                                        }
-
-                                                        res.json({
-                                                            message: 'Both students confirmed! The lost item is RECOVERED and the found item is RETURNED.',
-                                                            status: 'recovered'
-                                                        });
+                                                    res.json({
+                                                        message: 'Both students confirmed! The lost item is RECOVERED and the found item is RETURNED.',
+                                                        status: 'recovered'
                                                     });
-                                                }
-                                            );
-                                        }
-                                    );
-                                }
-                            );
-                        }
-                    );
-                }
-            );
+                                                });
+                                            }
+                                        );
+                                    }
+                                );
+                            }
+                        );
+                    }
+                );
+            });
         });
     });
 });
 
-// -------------------- DELETE OWN REPORT --------------------
+// ======================================================
+// DELETE OWN REPORT
+// ======================================================
 
 app.delete('/items/:id', (req, res) => {
     const itemId = req.params.id;
@@ -790,152 +804,132 @@ app.delete('/items/:id', (req, res) => {
     }
 
     db.beginTransaction((transactionErr) => {
-        if (transactionErr) {
-            return res.status(500).json({
-                message: transactionErr.message
-            });
-        }
+        if (transactionErr) return databaseError(res, transactionErr);
 
-        const checkSql = `
-            SELECT id, photo_path
-            FROM items
-            WHERE id = ? AND user_id = ?
-            FOR UPDATE
-        `;
+        db.query(
+            `SELECT id, photo_path
+             FROM items
+             WHERE id = ? AND user_id = ?
+             FOR UPDATE`,
+            [itemId, userId],
+            (err, result) => {
+                if (err) {
+                    return db.rollback(() => databaseError(res, err));
+                }
 
-        db.query(checkSql, [itemId, userId], (err, result) => {
-            if (err) {
-                return db.rollback(() => {
-                    res.status(500).json({
-                        message: err.message
-                    });
-                });
-            }
-
-            if (result.length === 0) {
-                return db.rollback(() => {
-                    res.status(404).json({
-                        message: 'Report not found or you do not own this report.'
-                    });
-                });
-            }
-
-            const photoPath = result[0].photo_path;
-
-            db.query(
-                `DELETE FROM item_recoveries
-                 WHERE lost_item_id = ? OR found_item_id = ?`,
-                [itemId, itemId],
-                (recoveryErr) => {
-                    if (recoveryErr) {
-                        return db.rollback(() => {
-                            res.status(500).json({
-                                message: recoveryErr.message
-                            });
+                if (result.length === 0) {
+                    return db.rollback(() => {
+                        res.status(404).json({
+                            message: 'Report not found or you do not own this report.'
                         });
-                    }
+                    });
+                }
 
-                    db.query(
-                        'DELETE FROM items WHERE id = ? AND user_id = ?',
-                        [itemId, userId],
-                        (deleteErr, deleteResult) => {
-                            if (deleteErr) {
-                                return db.rollback(() => {
-                                    res.status(500).json({
-                                        message: deleteErr.message
-                                    });
-                                });
-                            }
+                const photoPath = result[0].photo_path;
 
-                            if (deleteResult.affectedRows === 0) {
-                                return db.rollback(() => {
-                                    res.status(404).json({
-                                        message: 'Report could not be deleted.'
-                                    });
-                                });
-                            }
+                db.query(
+                    `DELETE FROM item_recoveries
+                     WHERE lost_item_id = ? OR found_item_id = ?`,
+                    [itemId, itemId],
+                    (recoveryErr) => {
+                        if (recoveryErr) {
+                            return db.rollback(() => databaseError(res, recoveryErr));
+                        }
 
-                            db.commit((commitErr) => {
-                                if (commitErr) {
+                        db.query(
+                            'DELETE FROM items WHERE id = ? AND user_id = ?',
+                            [itemId, userId],
+                            (deleteErr, deleteResult) => {
+                                if (deleteErr) {
+                                    return db.rollback(() => databaseError(res, deleteErr));
+                                }
+
+                                if (deleteResult.affectedRows !== 1) {
                                     return db.rollback(() => {
-                                        res.status(500).json({
-                                            message: commitErr.message
+                                        res.status(404).json({
+                                            message: 'Report could not be deleted.'
                                         });
                                     });
                                 }
 
-                                if (photoPath) {
-                                    const photoName = path.basename(photoPath);
-                                    const fullPhotoPath = path.join(
-                                        uploadFolder,
-                                        photoName
-                                    );
+                                db.commit((commitErr) => {
+                                    if (commitErr) {
+                                        return db.rollback(() => databaseError(res, commitErr));
+                                    }
 
-                                    fs.unlink(fullPhotoPath, (fileErr) => {
-                                        if (
-                                            fileErr &&
-                                            fileErr.code !== 'ENOENT'
-                                        ) {
-                                            console.error(
-                                                'Photo deletion error:',
-                                                fileErr.message
-                                            );
-                                        }
+                                    if (photoPath) {
+                                        const photoName = path.basename(photoPath);
+                                        const fullPath = path.join(uploadFolder, photoName);
+
+                                        fs.unlink(fullPath, (fileErr) => {
+                                            if (fileErr && fileErr.code !== 'ENOENT') {
+                                                console.error('Photo deletion error:', fileErr.message);
+                                            }
+                                        });
+                                    }
+
+                                    res.json({
+                                        message: 'Report deleted permanently!'
                                     });
-                                }
-
-                                res.json({
-                                    message: 'Report deleted permanently!'
                                 });
-                            });
-                        }
-                    );
-                }
-            );
-        });
+                            }
+                        );
+                    }
+                );
+            }
+        );
     });
 });
 
-// -------------------- ADMIN LOGIN --------------------
+// ======================================================
+// ADMIN LOGIN
+// ======================================================
 
 app.post('/admin-login', (req, res) => {
-    const { email, password } = req.body;
+    const email = (req.body.email || '').trim().toLowerCase();
+    const password = req.body.password;
 
     if (!email || !password) {
         return res.status(400).json({
-            message: 'Enter email and password'
+            message: 'Enter admin email and password.'
         });
     }
 
     db.query(
-        'SELECT * FROM admins WHERE email = ?',
+        `SELECT user_id, name, email, password, role
+         FROM users
+         WHERE email = ?
+         AND UPPER(role) = 'ADMIN'`,
         [email],
         (err, result) => {
-            if (err) {
-                return res.status(500).json({
-                    message: 'Database error'
-                });
-            }
+            if (err) return databaseError(res, err);
 
             if (result.length === 0) {
                 return res.status(401).json({
-                    message: 'Admin email not found'
+                    message: 'Admin account not found.'
                 });
             }
 
-            bcrypt.compare(password, result[0].password, (err, match) => {
-                if (err || !match) {
+            const admin = result[0];
+
+            bcrypt.compare(password, admin.password, (compareErr, match) => {
+                if (compareErr || !match) {
                     return res.status(401).json({
-                        message: 'Invalid password'
+                        message: 'Invalid admin password.'
                     });
                 }
 
+                const token = crypto.randomBytes(32).toString('hex');
+                adminSessions.set(token, admin.user_id);
+
                 res.json({
                     message: 'Admin login successful!',
+                    token,
                     admin: {
-                        admin_id: result[0].admin_id,
-                        name: result[0].name,
-                        email: result[0].email
+                        admin_id: admin.user_id,
+                        name: admin.name,
+                        email: admin.email,
+                        role: admin.role
                     }
                 });
             });
@@ -943,28 +937,314 @@ app.post('/admin-login', (req, res) => {
     );
 });
 
-// -------------------- FORGOT PASSWORD OTP --------------------
+// ======================================================
+// ADMIN DASHBOARD APIs
+// ======================================================
+
+// ADMIN LOGOUT
+app.post('/api/admin/logout', verifyAdmin, (req, res) => {
+    const token = req.headers.authorization.split(' ')[1];
+    adminSessions.delete(token);
+
+    res.json({
+        message: 'Admin logged out successfully.'
+    });
+});
+
+// GET ALL USERS
+app.get('/api/admin/users', verifyAdmin, (req, res) => {
+    const sql = `
+        SELECT user_id, name, email, role
+        FROM users
+        ORDER BY user_id DESC
+    `;
+
+    db.query(sql, (err, users) => {
+        if (err) return databaseError(res, err);
+
+        res.json({ users });
+    });
+});
+
+// GET ALL REPORTED ITEMS
+app.get('/api/admin/items', verifyAdmin, (req, res) => {
+    const sql = `
+        SELECT
+            items.id AS item_id,
+            items.title AS item_name,
+            items.category,
+            items.description,
+            items.location,
+            items.status AS item_type,
+            items.item_date,
+            items.photo_path,
+            items.user_id,
+            users.name AS reported_by,
+            users.email AS reporter_email
+
+        FROM items
+
+        LEFT JOIN users
+            ON items.user_id = users.user_id
+
+        ORDER BY items.id DESC
+    `;
+
+    db.query(sql, (err, items) => {
+        if (err) return databaseError(res, err);
+
+        res.json({ items });
+    });
+});
+
+// GET DASHBOARD STATISTICS
+app.get('/api/admin/stats', verifyAdmin, (req, res) => {
+    const sql = `
+        SELECT
+            (SELECT COUNT(*) FROM users) AS total_users,
+            (SELECT COUNT(*) FROM items) AS total_items,
+            (SELECT COUNT(*) FROM items WHERE status = 'lost') AS total_lost,
+            (SELECT COUNT(*) FROM items WHERE status = 'found') AS total_found
+    `;
+
+    db.query(sql, (err, result) => {
+        if (err) return databaseError(res, err);
+
+        res.json({
+            statistics: result[0]
+        });
+    });
+});
+// DELETE A REPORTED ITEM (ADMIN)
+app.delete('/api/admin/items/:id', verifyAdmin, (req, res) => {
+    const itemId = req.params.id;
+
+    db.beginTransaction((transactionErr) => {
+        if (transactionErr) return databaseError(res, transactionErr);
+
+        db.query(
+            'SELECT id, photo_path FROM items WHERE id = ? FOR UPDATE',
+            [itemId],
+            (err, rows) => {
+                if (err) {
+                    return db.rollback(() => databaseError(res, err));
+                }
+
+                if (rows.length === 0) {
+                    return db.rollback(() => res.status(404).json({
+                        message: 'Item report not found.'
+                    }));
+                }
+
+                const photoPath = rows[0].photo_path;
+
+                db.query(
+                    'DELETE FROM item_recoveries WHERE lost_item_id = ? OR found_item_id = ?',
+                    [itemId, itemId],
+                    (recoveryErr) => {
+                        if (recoveryErr) {
+                            return db.rollback(() => databaseError(res, recoveryErr));
+                        }
+
+                        db.query(
+                            'DELETE FROM items WHERE id = ?',
+                            [itemId],
+                            (deleteErr, deleteResult) => {
+                                if (deleteErr) {
+                                    return db.rollback(() => databaseError(res, deleteErr));
+                                }
+
+                                if (deleteResult.affectedRows !== 1) {
+                                    return db.rollback(() => res.status(404).json({
+                                        message: 'Item report could not be deleted.'
+                                    }));
+                                }
+
+                                db.commit((commitErr) => {
+                                    if (commitErr) {
+                                        return db.rollback(() => databaseError(res, commitErr));
+                                    }
+
+                                    if (photoPath) {
+                                        const fullPath = path.join(
+                                            uploadFolder,
+                                            path.basename(photoPath)
+                                        );
+
+                                        fs.unlink(fullPath, (fileErr) => {
+                                            if (fileErr && fileErr.code !== 'ENOENT') {
+                                                console.error('Photo deletion error:', fileErr.message);
+                                            }
+                                        });
+                                    }
+
+                                    res.json({
+                                        message: 'Item report deleted successfully.'
+                                    });
+                                });
+                            }
+                        );
+                    }
+                );
+            }
+        );
+    });
+});
+
+// DELETE A USER AND THEIR REPORTS (ADMIN)
+app.delete('/api/admin/users/:id', verifyAdmin, (req, res) => {
+    const userId = req.params.id;
+
+    if (String(userId) === String(req.adminId)) {
+        return res.status(400).json({
+            message: 'You cannot delete your own admin account while logged in.'
+        });
+    }
+
+    db.beginTransaction((transactionErr) => {
+        if (transactionErr) return databaseError(res, transactionErr);
+
+        db.query(
+            'SELECT user_id, role FROM users WHERE user_id = ? FOR UPDATE',
+            [userId],
+            (err, userRows) => {
+                if (err) return db.rollback(() => databaseError(res, err));
+
+                if (userRows.length === 0) {
+                    return db.rollback(() => res.status(404).json({
+                        message: 'User not found.'
+                    }));
+                }
+
+                if (String(userRows[0].role).toUpperCase() === 'ADMIN') {
+                    return db.rollback(() => res.status(403).json({
+                        message: 'Admin accounts cannot be deleted from this dashboard.'
+                    }));
+                }
+
+                db.query(
+                    'SELECT id, photo_path FROM items WHERE user_id = ?',
+                    [userId],
+                    (itemsErr, itemRows) => {
+                        if (itemsErr) {
+                            return db.rollback(() => databaseError(res, itemsErr));
+                        }
+
+                        const itemIds = itemRows.map(item => item.id);
+
+                        const deleteItemsAndUser = () => {
+                            db.query(
+                                'DELETE FROM password_resets WHERE user_id = ?',
+                                [userId],
+                                (resetErr) => {
+                                    if (resetErr) {
+                                        return db.rollback(() => databaseError(res, resetErr));
+                                    }
+
+                                    db.query(
+                                        'DELETE FROM items WHERE user_id = ?',
+                                        [userId],
+                                        (itemsDeleteErr) => {
+                                            if (itemsDeleteErr) {
+                                                return db.rollback(() => databaseError(res, itemsDeleteErr));
+                                            }
+
+                                            db.query(
+                                                'DELETE FROM users WHERE user_id = ?',
+                                                [userId],
+                                                (userDeleteErr, userDeleteResult) => {
+                                                    if (userDeleteErr) {
+                                                        return db.rollback(() => databaseError(res, userDeleteErr));
+                                                    }
+
+                                                    if (userDeleteResult.affectedRows !== 1) {
+                                                        return db.rollback(() => res.status(404).json({
+                                                            message: 'User could not be deleted.'
+                                                        }));
+                                                    }
+
+                                                    db.commit((commitErr) => {
+                                                        if (commitErr) {
+                                                            return db.rollback(() => databaseError(res, commitErr));
+                                                        }
+
+                                                        itemRows.forEach(item => {
+                                                            if (item.photo_path) {
+                                                                const fullPath = path.join(
+                                                                    uploadFolder,
+                                                                    path.basename(item.photo_path)
+                                                                );
+
+                                                                fs.unlink(fullPath, (fileErr) => {
+                                                                    if (fileErr && fileErr.code !== 'ENOENT') {
+                                                                        console.error('Photo deletion error:', fileErr.message);
+                                                                    }
+                                                                });
+                                                            }
+                                                        });
+
+                                                        res.json({
+                                                            message: 'User and their item reports deleted successfully.'
+                                                        });
+                                                    });
+                                                }
+                                            );
+                                        }
+                                    );
+                                }
+                            );
+                        };
+
+                        if (itemIds.length === 0) {
+                            return deleteItemsAndUser();
+                        }
+
+                        const placeholders = itemIds.map(() => '?').join(',');
+
+                        db.query(
+                            `DELETE FROM item_recoveries
+                             WHERE lost_item_id IN (${placeholders})
+                                OR found_item_id IN (${placeholders})`,
+                            [...itemIds, ...itemIds],
+                            (recoveryErr) => {
+                                if (recoveryErr) {
+                                    return db.rollback(() => databaseError(res, recoveryErr));
+                                }
+
+                                deleteItemsAndUser();
+                            }
+                        );
+                    }
+                );
+            }
+        );
+    });
+});
+
+// ======================================================
+// FORGOT PASSWORD - SEND OTP
+// ======================================================
 
 app.post('/forgot-password', (req, res) => {
-    const email = (req.body.email || '').trim();
+    const email = (req.body.email || '').trim().toLowerCase();
 
-    if (!email) {
+    if (!email || !isValidEmail(email)) {
         return res.status(400).json({
-            message: 'Please enter your email address.'
+            message: 'Please enter a valid email address.'
+        });
+    }
+
+    if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS) {
+        return res.status(500).json({
+            message: 'Email service is not configured.'
         });
     }
 
     db.query(
-        'SELECT user_id FROM users WHERE email = ?',
-        [email],
+        'SELECT user_id FROM users WHERE email = ? AND UPPER(role) != ?',
+        [email, 'ADMIN'],
         (err, result) => {
-            if (err) {
-                console.error('User lookup error:', err.message);
-
-                return res.status(500).json({
-                    message: 'Database error.'
-                });
-            }
+            if (err) return databaseError(res, err);
 
             if (result.length === 0) {
                 return res.json({
@@ -975,7 +1255,7 @@ app.post('/forgot-password', (req, res) => {
             const userId = result[0].user_id;
             const otp = crypto.randomInt(100000, 1000000).toString();
 
-            bcrypt.hash(otp, 10, (hashErr, hashedOTP) => {
+            bcrypt.hash(otp, 10, (hashErr, otpHash) => {
                 if (hashErr) {
                     return res.status(500).json({
                         message: 'Could not generate OTP.'
@@ -986,23 +1266,15 @@ app.post('/forgot-password', (req, res) => {
                     'DELETE FROM password_resets WHERE user_id = ?',
                     [userId],
                     (deleteErr) => {
-                        if (deleteErr) {
-                            return res.status(500).json({
-                                message: 'Database error.'
-                            });
-                        }
+                        if (deleteErr) return databaseError(res, deleteErr);
 
                         db.query(
                             `INSERT INTO password_resets
-                             (user_id, otp_hash, expires_at)
-                             VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 5 MINUTE))`,
-                            [userId, hashedOTP],
+                             (user_id, otp_hash, expires_at, attempts, used)
+                             VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 5 MINUTE), 0, FALSE)`,
+                            [userId, otpHash],
                             (insertErr) => {
-                                if (insertErr) {
-                                    return res.status(500).json({
-                                        message: 'Could not save OTP.'
-                                    });
-                                }
+                                if (insertErr) return databaseError(res, insertErr);
 
                                 transporter.sendMail({
                                     from: process.env.EMAIL_USER,
@@ -1011,10 +1283,7 @@ app.post('/forgot-password', (req, res) => {
                                     text: `Your password reset OTP is ${otp}. It is valid for 5 minutes. Do not share it with anyone.`
                                 }, (mailErr) => {
                                     if (mailErr) {
-                                        console.error(
-                                            'Email sending error:',
-                                            mailErr.message
-                                        );
+                                        console.error('Email sending error:', mailErr.message);
 
                                         db.query(
                                             'DELETE FROM password_resets WHERE user_id = ?',
@@ -1039,10 +1308,12 @@ app.post('/forgot-password', (req, res) => {
     );
 });
 
-// -------------------- RESET PASSWORD --------------------
+// ======================================================
+// RESET PASSWORD
+// ======================================================
 
 app.post('/reset-password', (req, res) => {
-    const email = (req.body.email || '').trim();
+    const email = (req.body.email || '').trim().toLowerCase();
     const otp = (req.body.otp || '').trim();
     const newPassword = req.body.newPassword;
     const confirmPassword = req.body.confirmPassword;
@@ -1072,23 +1343,28 @@ app.post('/reset-password', (req, res) => {
     }
 
     const sql = `
-        SELECT pr.id, pr.otp_hash, pr.attempts, u.user_id
+        SELECT
+            pr.id,
+            pr.otp_hash,
+            pr.attempts,
+            u.user_id
+
         FROM password_resets pr
-        JOIN users u ON pr.user_id = u.user_id
+
+        JOIN users u
+            ON pr.user_id = u.user_id
+
         WHERE u.email = ?
         AND pr.used = FALSE
         AND pr.expires_at > NOW()
         AND pr.attempts < 5
+
         ORDER BY pr.created_at DESC
         LIMIT 1
     `;
 
     db.query(sql, [email], (err, result) => {
-        if (err) {
-            return res.status(500).json({
-                message: 'Database error.'
-            });
-        }
+        if (err) return databaseError(res, err);
 
         if (result.length === 0) {
             return res.status(400).json({
@@ -1096,9 +1372,9 @@ app.post('/reset-password', (req, res) => {
             });
         }
 
-        const resetRecord = result[0];
+        const reset = result[0];
 
-        bcrypt.compare(otp, resetRecord.otp_hash, (compareErr, match) => {
+        bcrypt.compare(otp, reset.otp_hash, (compareErr, match) => {
             if (compareErr) {
                 return res.status(500).json({
                     message: 'OTP verification failed.'
@@ -1108,7 +1384,7 @@ app.post('/reset-password', (req, res) => {
             if (!match) {
                 db.query(
                     'UPDATE password_resets SET attempts = attempts + 1 WHERE id = ?',
-                    [resetRecord.id]
+                    [reset.id]
                 );
 
                 return res.status(400).json({
@@ -1123,33 +1399,85 @@ app.post('/reset-password', (req, res) => {
                     });
                 }
 
-                db.query(
-                    'UPDATE users SET password = ? WHERE user_id = ?',
-                    [newHash, resetRecord.user_id],
-                    (updateErr) => {
-                        if (updateErr) {
-                            return res.status(500).json({
-                                message: 'Password update failed.'
-                            });
-                        }
+                db.beginTransaction((transactionErr) => {
+                    if (transactionErr) return databaseError(res, transactionErr);
 
-                        db.query(
-                            'UPDATE password_resets SET used = TRUE WHERE id = ?',
-                            [resetRecord.id],
-                            () => {
-                                res.json({
-                                    message: 'Password changed successfully! Please log in.'
-                                });
+                    db.query(
+                        `UPDATE users
+                         SET password = ?
+                         WHERE user_id = ?`,
+                        [newHash, reset.user_id],
+                        (updateErr) => {
+                            if (updateErr) {
+                                return db.rollback(() => databaseError(res, updateErr));
                             }
-                        );
-                    }
-                );
+
+                            db.query(
+                                `UPDATE password_resets
+                                 SET used = TRUE
+                                 WHERE id = ? AND used = FALSE`,
+                                [reset.id],
+                                (usedErr, usedResult) => {
+                                    if (usedErr) {
+                                        return db.rollback(() => databaseError(res, usedErr));
+                                    }
+
+                                    if (usedResult.affectedRows !== 1) {
+                                        return db.rollback(() => {
+                                            res.status(400).json({
+                                                message: 'OTP has already been used. Request a new OTP.'
+                                            });
+                                        });
+                                    }
+
+                                    db.commit((commitErr) => {
+                                        if (commitErr) {
+                                            return db.rollback(() => databaseError(res, commitErr));
+                                        }
+
+                                        res.json({
+                                            message: 'Password changed successfully! Please log in.'
+                                        });
+                                    });
+                                }
+                            );
+                        }
+                    );
+                });
             });
         });
     });
 });
 
-// -------------------- START SERVER --------------------
+// ======================================================
+// MULTER ERROR HANDLING
+// ======================================================
+
+app.use((err, req, res, next) => {
+    if (req.file) {
+        deleteUploadedFile(req.file);
+    }
+
+    if (err instanceof multer.MulterError) {
+        return res.status(400).json({
+            message: err.code === 'LIMIT_FILE_SIZE'
+                ? 'Image size must be less than 5 MB.'
+                : err.message
+        });
+    }
+
+    if (err) {
+        return res.status(400).json({
+            message: err.message || 'Something went wrong.'
+        });
+    }
+
+    next();
+});
+
+// ======================================================
+// START SERVER
+// ======================================================
 
 app.listen(PORT, () => {
     console.log(`Server running on port ${PORT}`);

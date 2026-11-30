@@ -1,72 +1,128 @@
+
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
-    <title>Found It</title>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Found It - Login</title>
     <link rel="stylesheet" href="style.css">
 </head>
+
 <body>
 
 <div class="box">
-    <h2>Login</h2>
 
-    <!-- LOGIN -->
+    <h2>Found It</h2>
+
+    <!-- STUDENT LOGIN -->
     <div id="login">
+        <h3>Student Login</h3>
+
         <input id="email" type="email" placeholder="Email">
         <input id="pass" type="password" placeholder="Password">
 
-        <button onclick="check()">Login</button><br>
+        <button onclick="check()">Login</button>
+
+        <br><br>
 
         <a href="#" onclick="show('forgot')">Forgot Password?</a>
-        <p>New user? <a href="#" onclick="show('signup')">Sign Up</a></p>
+
+        <p>
+            New user?
+            <a href="#" onclick="show('signup')">Sign Up</a>
+        </p>
+
+        <p>
+            Are you an admin?
+            <a href="#" onclick="show('admin-login')">Admin Login</a>
+        </p>
     </div>
+
+
+    <!-- ADMIN LOGIN -->
+    <div id="admin-login" hidden>
+
+        <h3>Admin Login</h3>
+
+        <input id="adminEmail" type="email" placeholder="Admin Email">
+        <input id="adminPass" type="password" placeholder="Admin Password">
+
+        <button onclick="adminCheck()">Login as Admin</button>
+
+        <p>
+            <a href="#" onclick="show('login')">Back to Student Login</a>
+        </p>
+
+    </div>
+
 
     <!-- SIGNUP -->
     <div id="signup" hidden>
+
         <h3>Create Account</h3>
 
-        <input id="name" placeholder="Full Name">
+        <input id="name" type="text" placeholder="Full Name">
         <input id="se" type="email" placeholder="Email">
         <input id="sp" type="password" placeholder="Password">
 
         <button onclick="save()">Sign Up</button>
-        <p>Already have an account?
-    <a href="#" onclick="show('login')">Login</a>
-</p>
+
+        <p>
+            Already have an account?
+            <a href="#" onclick="show('login')">Login</a>
+        </p>
+
     </div>
+
 
     <!-- FORGOT PASSWORD -->
     <div id="forgot" hidden>
+
         <h3>Reset Password</h3>
+
         <input id="re" type="email" placeholder="Email">
+
         <button onclick="send()">Send OTP</button>
 
-        <input id="otp" placeholder="OTP">
+        <input id="otp" type="text" placeholder="OTP">
         <input id="np" type="password" placeholder="New Password">
         <input id="cp" type="password" placeholder="Confirm Password">
 
         <button onclick="reset()">Change Password</button>
+
+        <p>
+            <a href="#" onclick="show('login')">Back to Login</a>
+        </p>
+
     </div>
 
+
     <p id="msg"></p>
+
 </div>
+
 
 <script>
 
+// ---------------- SHOW DIFFERENT SECTIONS ----------------
+
 function show(page) {
-    ["login", "signup", "forgot"].forEach(x => {
+
+    ["login", "signup", "forgot", "admin-login"].forEach(x => {
         document.getElementById(x).hidden = x !== page;
     });
 
     document.getElementById("msg").textContent = "";
 }
 
-// STUDENT REGISTRATION
+
+// ---------------- STUDENT REGISTRATION ----------------
+
 async function save() {
 
     const name = document.getElementById("name").value.trim();
     const email = document.getElementById("se").value.trim();
     const password = document.getElementById("sp").value;
-
     const msg = document.getElementById("msg");
 
     if (!name || !email || !password) {
@@ -80,74 +136,146 @@ async function save() {
     }
 
     try {
+
         const response = await fetch("http://localhost:3000/register", {
             method: "POST",
             headers: {
                 "Content-Type": "application/json"
             },
-            body: JSON.stringify({
-                name: name,
-                email: email,
-                password: password
-            })
+            body: JSON.stringify({ name, email, password })
         });
 
         const result = await response.text();
 
         if (response.ok) {
+
             show("login");
             msg.textContent = "Account created successfully! Please login.";
+
         } else {
+
             msg.textContent = result;
         }
 
     } catch (error) {
+
         msg.textContent = "Cannot connect to server!";
+        console.error(error);
     }
 }
 
-// STUDENT LOGIN
 
+// ---------------- STUDENT LOGIN ----------------
 
 async function check() {
-    const email = document.getElementById("email").value;
+
+    const email = document.getElementById("email").value.trim();
     const password = document.getElementById("pass").value;
+    const msg = document.getElementById("msg");
+
+    if (!email || !password) {
+        msg.textContent = "Please enter email and password.";
+        return;
+    }
 
     try {
+
         const response = await fetch("http://localhost:3000/login", {
             method: "POST",
             headers: {
                 "Content-Type": "application/json"
             },
-            body: JSON.stringify({
-                email: email,
-                password: password
-            })
+            body: JSON.stringify({ email, password })
         });
 
         const data = await response.json();
 
         if (response.ok) {
+
             localStorage.setItem("user", JSON.stringify(data.user));
 
-            // Directly open dashboard
             window.location.href = "dashboard.html";
 
         } else {
-            document.getElementById("msg").textContent = data.message;
+
+            msg.textContent = data.message || "Student login failed.";
         }
 
     } catch (error) {
-        document.getElementById("msg").textContent =
-            "Cannot connect to server!";
+
+        msg.textContent = "Cannot connect to server!";
+        console.error(error);
     }
 }
 
 
-// PASSWORD RESET - NOT CONNECTED TO DATABASE YET
+// ---------------- ADMIN LOGIN ----------------
 
+async function adminCheck() {
+
+    const email = document.getElementById("adminEmail").value.trim();
+    const password = document.getElementById("adminPass").value;
+    const msg = document.getElementById("msg");
+
+    if (!email || !password) {
+        msg.textContent = "Please enter admin email and password.";
+        return;
+    }
+
+    msg.textContent = "Checking admin credentials...";
+
+    try {
+
+        const response = await fetch("http://localhost:3000/admin-login", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({ email, password })
+        });
+
+        const data = await response.json();
+
+        if (response.ok) {
+
+            // CHECK THAT TOKEN AND ADMIN DETAILS ARE RECEIVED
+            if (!data.token || !data.admin) {
+                msg.textContent = "Admin login response is missing token or admin details.";
+                console.error("Unexpected admin login response:", data);
+                return;
+            }
+
+            // SAVE ADMIN TOKEN
+            localStorage.setItem("adminToken", data.token);
+
+            // SAVE ADMIN DETAILS
+            localStorage.setItem("adminDetails", JSON.stringify(data.admin));
+
+            // REMOVE OLD STUDENT SESSION
+            localStorage.removeItem("user");
+
+            msg.textContent = "Admin login successful!";
+
+            // OPEN ADMIN DASHBOARD
+            window.location.href = "admin.html";
+
+        } else {
+
+            msg.textContent = data.message || "Invalid admin credentials.";
+        }
+
+    } catch (error) {
+
+        msg.textContent = "Cannot connect to server!";
+        console.error(error);
+    }
+}
+
+
+// ---------------- FORGOT PASSWORD - SEND OTP ----------------
 
 async function send() {
+
     const email = document.getElementById("re").value.trim();
     const msg = document.getElementById("msg");
 
@@ -159,6 +287,7 @@ async function send() {
     msg.textContent = "Sending OTP...";
 
     try {
+
         const response = await fetch("http://localhost:3000/forgot-password", {
             method: "POST",
             headers: {
@@ -168,15 +297,21 @@ async function send() {
         });
 
         const data = await response.json();
-        msg.textContent = data.message;
+
+        msg.textContent = data.message || "Please check your email.";
 
     } catch (error) {
+
         msg.textContent = "Cannot connect to server!";
         console.error(error);
     }
 }
 
+
+// ---------------- RESET PASSWORD ----------------
+
 async function reset() {
+
     const email = document.getElementById("re").value.trim();
     const otp = document.getElementById("otp").value.trim();
     const newPassword = document.getElementById("np").value;
@@ -193,9 +328,15 @@ async function reset() {
         return;
     }
 
+    if (newPassword.length < 6) {
+        msg.textContent = "Password must contain at least 6 characters.";
+        return;
+    }
+
     msg.textContent = "Verifying OTP...";
 
     try {
+
         const response = await fetch("http://localhost:3000/reset-password", {
             method: "POST",
             headers: {
@@ -210,21 +351,22 @@ async function reset() {
         });
 
         const data = await response.json();
-        msg.textContent = data.message;
 
-       if (response.ok) {
-    document.getElementById("otp").value = "";
-    document.getElementById("np").value = "";
-    document.getElementById("cp").value = "";
+        msg.textContent = data.message || "Password reset request completed.";
 
-    setTimeout(() => {
-        document.getElementById("forgot").hidden = true;
-        document.getElementById("login").hidden = false;
-        msg.textContent = "";
-    }, 2000);
-}
+        if (response.ok) {
+
+            document.getElementById("otp").value = "";
+            document.getElementById("np").value = "";
+            document.getElementById("cp").value = "";
+
+            setTimeout(() => {
+                show("login");
+            }, 2000);
+        }
 
     } catch (error) {
+
         msg.textContent = "Cannot connect to server!";
         console.error(error);
     }
