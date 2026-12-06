@@ -264,6 +264,58 @@ async function loadItems() {
     }
 }
 
+// LOAD ADMIN RECOVERY REPORTS
+async function loadRecoveryReports() {
+    const tbody = document.getElementById('recoveryTableBody');
+
+    if (!tbody) return;
+
+    tbody.innerHTML = '<tr><td colspan="9">Loading recovery reports...</td></tr>';
+
+    try {
+        const data = await adminFetch('/recoveries');
+        const recoveries = data.recoveries || [];
+
+        tbody.innerHTML = '';
+
+        if (recoveries.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="9">No recovery reports found.</td></tr>';
+            return;
+        }
+
+        recoveries.forEach(recovery => {
+            const row = document.createElement('tr');
+
+            const values = [
+                recovery.recovery_id,
+                recovery.lost_title,
+                recovery.found_title,
+                recovery.lost_reported_by,
+                recovery.found_reported_by,
+                Number(recovery.owner_confirmed) === 1 ? 'Yes' : 'No',
+                Number(recovery.finder_confirmed) === 1 ? 'Yes' : 'No',
+                recovery.recovery_status,
+                recovery.created_at
+                    ? new Date(recovery.created_at).toLocaleString()
+                    : 'N/A'
+            ];
+
+            values.forEach(value => {
+                const cell = document.createElement('td');
+                cell.textContent = value ?? 'N/A';
+                row.appendChild(cell);
+            });
+
+            tbody.appendChild(row);
+        });
+
+    } catch (error) {
+        console.error('Error loading recovery reports:', error);
+        tbody.innerHTML =
+            '<tr><td colspan="9">Failed to load recovery reports.</td></tr>';
+    }
+}
+
 
 // ==========================================
 // 7. DISPLAY REPORTS IN TABLE

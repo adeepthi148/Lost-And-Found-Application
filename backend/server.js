@@ -1082,6 +1082,34 @@ app.get('/api/admin/items', verifyAdmin, (req, res) => {
     });
 });
 
+// ADMIN RECOVERY REPORTS
+app.get('/api/admin/recoveries', verifyAdmin, (req, res) => {
+    const sql = `
+        SELECT
+            r.recovery_id,
+            r.lost_item_id,
+            r.found_item_id,
+            r.owner_confirmed,
+            r.finder_confirmed,
+            r.recovery_status,
+            r.created_at,
+            lost.title AS lost_title,
+            owner.name AS lost_reported_by,
+            found.title AS found_title,
+            finder.name AS found_reported_by
+        FROM item_recoveries r
+        JOIN items lost ON r.lost_item_id = lost.id
+        JOIN items found ON r.found_item_id = found.id
+        LEFT JOIN users owner ON lost.user_id = owner.user_id
+        LEFT JOIN users finder ON found.user_id = finder.user_id
+        ORDER BY r.recovery_id DESC
+    `;
+
+    db.query(sql, (err, recoveries) => {
+        if (err) return databaseError(res, err);
+        res.json({ recoveries });
+    });
+});
 // GET DASHBOARD STATISTICS
 app.get('/api/admin/stats', verifyAdmin, (req, res) => {
     const sql = `

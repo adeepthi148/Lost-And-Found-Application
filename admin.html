@@ -308,6 +308,10 @@
                 onclick="showAdminSection('foundSection', this)">
             📗 Found Reports
         </button>
+        <button class="nav-btn"
+        onclick="showAdminSection('recoverySection', this)">
+          📦 Recovery Reports
+        </button>
 
         <button class="nav-btn"
                 onclick="showAdminSection('usersSection', this)">
@@ -519,9 +523,47 @@
 
                 </div>
 
-            </div>
 
         </div>
+
+    </div>
+
+    <!-- RECOVERY REPORTS SECTION -->
+    <div id="recoverySection" class="hidden-section">
+        <div class="section">
+            <div class="section-header">
+                <h2>Recovery Reports</h2>
+                <button class="refresh-btn"
+                        type="button"
+                        onclick="loadRecoveryReports()">
+                    Refresh
+                </button>
+            </div>
+
+            <div class="table-container">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Recovery ID</th>
+                            <th>Lost Item</th>
+                            <th>Found Item</th>
+                            <th>Lost Reported By</th>
+                            <th>Found Reported By</th>
+                            <th>Owner Confirmed</th>
+                            <th>Finder Confirmed</th>
+                            <th>Recovery Status</th>
+                            <th>Date</th>
+                        </tr>
+                    </thead>
+                    <tbody id="recoveryTableBody">
+                        <tr>
+                            <td colspan="9">Click Recovery Reports to load records.</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
 
 
     </main>
@@ -544,6 +586,7 @@ function showAdminSection(sectionId, button) {
         "dashboardSection",
         "lostSection",
         "foundSection",
+        "recoverySection",
         "usersSection"
     ];
 
@@ -552,6 +595,9 @@ function showAdminSection(sectionId, button) {
     });
 
     document.getElementById(sectionId).classList.remove("hidden-section");
+    if (sectionId === "recoverySection") {
+    loadRecoveryReports();
+}
 
     document.querySelectorAll(".nav-btn").forEach(btn => {
         btn.classList.remove("active");
