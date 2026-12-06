@@ -502,27 +502,112 @@ app.post('/recoveries/link', (req, res) => {
                          (lost_item_id, found_item_id)
                          VALUES (?, ?)`,
                         [lost_item_id, found_item_id],
-                        (insertErr, result) => {
-                            if (insertErr) {
-                                return db.rollback(() => databaseError(res, insertErr));
-                            }
+                       (insertErr, result) => {
+    if (insertErr) {
+        return db.rollback(() => databaseError(res, insertErr));
+    }
 
-                            db.commit((commitErr) => {
-                                if (commitErr) {
-                                    return db.rollback(() => databaseError(res, commitErr));
-                                }
+    db.commit((commitErr) => {
+        if (commitErr) {
+            return db.rollback(() => databaseError(res, commitErr));
+        }
+    const sendSuccessResponse = () => {
+        res.status(201).json({
+            message: 'Matching reports linked successfully. Both students can now confirm.',
+            recovery_id: result.insertId,
+            status: 'pending'
+        });
+    };
 
-                                res.status(201).json({
-                                    message: 'Matching reports linked successfully. Both students can now confirm.',
-                                    recovery_id: result.insertId,
-                                    status: 'pending'
-                                });
-                            });
+    const detailsSql = `
+        SELECT i.title, u.email
+        FROM items i
+        JOIN users u ON u.user_id = i.user_id
+        WHERE i.id = ?
+    `;
+
+    db.query(detailsSql, [lost_item_id], (detailsErr, details) => {
+        if (detailsErr || details.length === 0) {
+            console.error('Notification details lookup failed:', detailsErr);
+            return sendSuccessResponse();
+        }
+
+        const itemTitle = details[0].title;
+        const recipientEmail = details[0].email;
+
+        const notificationTitle = 'Possible Match Found!';
+        const notificationMessage =
+            `A found report has been linked to your lost item "${itemTitle}". Both students can now confirm the recovery.`;
+
+        const notificationSql = `
+            INSERT IGNORE INTO notifications
+            (user_id, recovery_id, title, message)
+            VALUES (?, ?, ?, ?)
+        `;
+
+        db.query(
+            notificationSql,
+            [lost.user_id, result.insertId, notificationTitle, notificationMessage],
+            (notificationErr, notificationResult) => {
+                if (notificationErr) {
+                    console.error('Notification save failed:', notificationErr);
+                    return sendSuccessResponse();
+                }
+
+                if (notificationResult.affectedRows === 0) {
+                    return sendSuccessResponse();
+                }
+
+                transporter.sendMail({
+                    from: process.env.EMAIL_USER,
+                    to: recipientEmail,
+                    subject: 'Lost and Found - Possible Match Found!',
+                    text: notificationMessage
+                })
+                .then(() => {
+                    console.log('Match notification email sent to:', recipientEmail);
+                    sendSuccessResponse();
+                })
+                .catch((emailError) => {
+                    console.error('Notification email failed:', emailError.message);
+                    sendSuccessResponse();
+                });
+            }
+        );
+    });
+});
+
                         }
                     );
                 }
             );
         });
+    });
+});
+
+// GET NOTIFICATIONS FOR A STUDENT
+app.get('/notifications/:user_id', (req, res) => {
+    const userId = Number(req.params.user_id);
+
+    if (!Number.isInteger(userId) || userId <= 0) {
+        return res.status(400).json({
+            message: 'Invalid user ID.'
+        });
+    }
+
+    const sql = `
+        SELECT notification_id, recovery_id, title, message, is_read, created_at
+        FROM notifications
+        WHERE user_id = ?
+        ORDER BY created_at DESC
+    `;
+
+    db.query(sql, [userId], (err, notifications) => {
+        if (err) {
+            return databaseError(res, err);
+        }
+
+        res.json(notifications);
     });
 });
 

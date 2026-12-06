@@ -1604,17 +1604,61 @@ async function deleteReport(item, button) {
 
 // -------------------- NOTIFICATIONS --------------------
 
-function displayNotifications() {
 
+async function displayNotifications() {
     const body = document.getElementById("popupBody");
     body.innerHTML = "";
 
-    const empty = document.createElement("div");
-    empty.className = "empty";
-    empty.textContent = "You have no new notifications.";
+    const user = JSON.parse(localStorage.getItem("user"));
 
-    body.appendChild(empty);
+    if (!user || !user.user_id) {
+        body.textContent = "Please login again to view notifications.";
+        return;
+    }
+
+    try {
+        const response = await fetch(
+            `http://localhost:3000/notifications/${user.user_id}`
+        );
+
+        if (!response.ok) {
+            throw new Error("Unable to load notifications.");
+        }
+
+        const notifications = await response.json();
+
+        if (notifications.length === 0) {
+            body.textContent = "You have no new notifications.";
+            return;
+        }
+
+        notifications.forEach(notification => {
+            const card = document.createElement("div");
+            card.style.padding = "12px";
+            card.style.marginBottom = "10px";
+            card.style.border = "1px solid #ddd";
+            card.style.borderRadius = "8px";
+            card.style.background = notification.is_read ? "#fff" : "#eef6ff";
+
+            const title = document.createElement("h4");
+            title.textContent = notification.title;
+
+            const message = document.createElement("p");
+            message.textContent = notification.message;
+
+            const date = document.createElement("small");
+            date.textContent = new Date(notification.created_at).toLocaleString();
+
+            card.append(title, message, date);
+            body.appendChild(card);
+        });
+
+    } catch (error) {
+        console.error("Notification error:", error);
+        body.textContent = "Could not load notifications. Please try again.";
+    }
 }
+
 
 // -------------------- HELP --------------------
 

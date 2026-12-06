@@ -1,53 +1,84 @@
 
-let signup = false;
+function show(section) {
+    document.querySelectorAll("#login, #signup, #forgot, #admin-login")
+        .forEach(div => div.hidden = true);
 
-function toggle() {
-    signup = !signup;
+    const selected = document.getElementById(section);
 
-    document.getElementById("title").textContent =
-        signup ? "Create Account" : "Login";
-
-    document.querySelector("button").textContent =
-        signup ? "Sign Up" : "Login";
-
-    document.getElementById("switch").innerHTML = signup
-        ? 'Already registered? <a href="#" onclick="toggle()">Login</a>'
-        : 'New user? <a href="#" onclick="toggle()">Create Account</a>';
-
-    document.getElementById("msg").textContent = "";
+    if (selected) {
+        selected.hidden = false;
+    }
 }
 
-document.getElementById("form").onsubmit = function(e) {
-    e.preventDefault();
+// STUDENT SIGNUP
+async function save() {
+    const name = document.getElementById("name").value.trim();
+    const email = document.getElementById("se").value.trim();
+    const password = document.getElementById("sp").value;
 
-    let email = document.getElementById("email").value;
-    let pass = document.getElementById("password").value;
+    if (!name || !email || !password) {
+        alert("Please fill all fields.");
+        return;
+    }
 
-    let users = JSON.parse(localStorage.getItem("users") || "{}");
-    let msg = document.getElementById("msg");
+    try {
+        const response = await fetch("http://localhost:3000/register", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name, email, password })
+        });
 
-    if (signup) {
+        const data = await response.json();
 
-        if (users[email]) {
-            msg.style.color = "red";
-            msg.textContent = "Account already exists!";
-        } else {
-            users[email] = pass;
-            localStorage.setItem("users", JSON.stringify(users));
-
-            msg.style.color = "green";
-            msg.textContent = "Account created! Please login.";
-
-            toggle();
+        if (!response.ok) {
+            alert(data.message || "Registration failed.");
+            return;
         }
 
-    } else if (users[email] && users[email] === pass) {
+        alert("Registration successful! Please login.");
 
-        // Directly open dashboard without popup
+        document.getElementById("name").value = "";
+        document.getElementById("se").value = "";
+        document.getElementById("sp").value = "";
+
+        show("login");
+
+    } catch (error) {
+        console.error(error);
+        alert("Cannot connect to server. Please start the backend.");
+    }
+}
+
+// STUDENT LOGIN
+async function check() {
+    const email = document.getElementById("email").value.trim();
+    const password = document.getElementById("pass").value;
+
+    if (!email || !password) {
+        alert("Please enter email and password.");
+        return;
+    }
+
+    try {
+        const response = await fetch("http://localhost:3000/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email, password })
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+            alert(data.message || "Login failed.");
+            return;
+        }
+
+        localStorage.setItem("user", JSON.stringify(data.user));
+
         window.location.href = "dashboard.html";
 
-    } else {
-        msg.style.color = "red";
-        msg.textContent = "Invalid email or password!";
+    } catch (error) {
+        console.error(error);
+        alert("Cannot connect to server. Please start the backend.");
     }
-};
+}
